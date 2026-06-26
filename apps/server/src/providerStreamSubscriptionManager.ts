@@ -3,6 +3,7 @@ import {
   type ProviderCoreEvent,
   type ProviderStreamEventKind,
   type ProviderStreamFrame,
+  type ProviderSnapshot,
   type ProvidersOpenStreamInput,
   type ProvidersOpenStreamResult,
   providersOpenStreamInputSchema,
@@ -48,9 +49,8 @@ const DEFAULT_EVENT_KINDS: ReadonlyArray<ProviderStreamEventKind> = [
 ];
 
 function normalizeFilter(input: ProvidersOpenStreamInput): StreamFilter {
-  const sessionIds = input.sessionIds && input.sessionIds.length > 0
-    ? new Set(input.sessionIds)
-    : undefined;
+  const sessionIds =
+    input.sessionIds && input.sessionIds.length > 0 ? new Set(input.sessionIds) : undefined;
   const eventKinds = new Set(input.eventKinds ?? DEFAULT_EVENT_KINDS);
 
   return {
@@ -102,10 +102,7 @@ export class ProviderStreamSubscriptionManager {
       };
     }
 
-    const replay = this.store.selectReplay(
-      input.afterSeq,
-      PROVIDER_STREAM_REPLAY_OPEN_LIMIT,
-    );
+    const replay = this.store.selectReplay(input.afterSeq, PROVIDER_STREAM_REPLAY_OPEN_LIMIT);
 
     if (!replay.ok) {
       this.sendFrame(ws, {
@@ -222,7 +219,7 @@ export class ProviderStreamSubscriptionManager {
     if (frame.kind === "snapshot") {
       return {
         ...frame,
-        data: this.store.getSnapshot(filter.sessionIds),
+        data: this.filterSnapshot(this.store.getSnapshot(filter.sessionIds), filter),
       };
     }
 
@@ -237,6 +234,15 @@ export class ProviderStreamSubscriptionManager {
     return {
       ...frame,
       data: filterEventExtensions(frame.data, filter.includeExtensions),
+    };
+  }
+
+  private filterSnapshot(snapshot: ProviderSnapshot, filter: StreamFilter): ProviderSnapshot {
+    return {
+      sessions: filter.eventKinds.has("session") ? snapshot.sessions : [],
+      activeTurns: filter.eventKinds.has("turn") ? snapshot.activeTurns : [],
+      activeMessages: filter.eventKinds.has("message") ? snapshot.activeMessages : [],
+      pendingApprovals: filter.eventKinds.has("approval") ? snapshot.pendingApprovals : [],
     };
   }
 
@@ -263,10 +269,7 @@ export class ProviderStreamSubscriptionManager {
     return filter.sessionIds.has(sessionId);
   }
 
-  private checkBackpressure(
-    ws: WebSocket,
-    subscription: StreamSubscription,
-  ): boolean {
+  private checkBackpressure(ws: WebSocket, subscription: StreamSubscription): boolean {
     const buffered = ws.bufferedAmount;
     if (buffered <= BACKPRESSURE_HIGH_WATER_MARK_BYTES) {
       subscription.overHighWaterSinceMs = null;

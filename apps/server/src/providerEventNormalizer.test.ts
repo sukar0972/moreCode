@@ -46,6 +46,29 @@ describe("ProviderEventNormalizer", () => {
     expect(normalized[1]?.type).toBe("turn.started");
   });
 
+  it("preserves the lifecycle event thread id in session updates", () => {
+    const normalizer = new ProviderEventNormalizer();
+    const normalized = normalizer.normalize(
+      makeRawEvent({
+        kind: "session",
+        method: "session/ready",
+        threadId: "thread-1",
+        payload: undefined,
+      }),
+      makeSession({ status: "connecting" }),
+    );
+
+    expect(normalized).toEqual([
+      {
+        type: "session.updated",
+        session: expect.objectContaining({
+          status: "ready",
+          threadId: "thread-1",
+        }),
+      },
+    ]);
+  });
+
   it("maps command approval requests and decision notifications", () => {
     const normalizer = new ProviderEventNormalizer();
 

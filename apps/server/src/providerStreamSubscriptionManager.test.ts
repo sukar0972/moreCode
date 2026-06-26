@@ -108,8 +108,9 @@ describe("ProviderStreamSubscriptionManager", () => {
     const result = manager.openStream(socket as never, { afterSeq: 0 });
     expect(result.mode).toBe("snapshot_resync");
 
-    const kinds = socket.sent
-      .map((payload) => ((payload as Record<string, unknown>).data as { kind: string }).kind);
+    const kinds = socket.sent.map(
+      (payload) => ((payload as Record<string, unknown>).data as { kind: string }).kind,
+    );
     expect(kinds).toContain("gap");
     expect(kinds).toContain("snapshot");
   });
@@ -158,5 +159,61 @@ describe("ProviderStreamSubscriptionManager", () => {
 
     // Only the final sess-1 error event should pass filters.
     expect(pushedKinds).toHaveLength(1);
+  });
+
+  it("filters snapshot state by event kind", () => {
+    const store = new ProviderStreamStore();
+    store.appendEvent({
+      type: "session.updated",
+      session: {
+        sessionId: "sess-1",
+        provider: "codex",
+        status: "running",
+        createdAt: "2026-02-10T00:00:00.000Z",
+        updatedAt: "2026-02-10T00:00:00.000Z",
+      },
+    });
+    store.appendEvent({
+      type: "turn.started",
+      sessionId: "sess-1",
+      threadId: "thread-1",
+      turnId: "turn-1",
+      startedAt: "2026-02-10T00:00:01.000Z",
+    });
+    store.appendEvent({
+      type: "message.delta",
+      sessionId: "sess-1",
+      threadId: "thread-1",
+      messageId: "message-1",
+      role: "assistant",
+      delta: "hello",
+    });
+    store.appendEvent({
+      type: "approval.requested",
+      sessionId: "sess-1",
+      approvalId: "approval-1",
+      approvalKind: "command",
+      title: "Command approval requested",
+      requestedAt: "2026-02-10T00:00:02.000Z",
+    });
+
+    const manager = new ProviderStreamSubscriptionManager(store);
+    const socket = makeSocket();
+    manager.openStream(socket as never, { eventKinds: ["error"] });
+
+    const snapshot = (
+      lastPush(socket).data as {
+        data: {
+          sessions: unknown[];
+          activeTurns: unknown[];
+          activeMessages: unknown[];
+          pendingApprovals: unknown[];
+        };
+      }
+    ).data;
+    expect(snapshot.sessions).toEqual([]);
+    expect(snapshot.activeTurns).toEqual([]);
+    expect(snapshot.activeMessages).toEqual([]);
+    expect(snapshot.pendingApprovals).toEqual([]);
   });
 });

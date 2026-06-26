@@ -243,7 +243,9 @@ For resync paths server sends:
 Per-socket filters (set by `openStream` input):
 
 - `sessionIds`: include only events/snapshot state for listed sessions
-- `eventKinds`: include only selected canonical kinds
+- `eventKinds`: include only selected canonical kinds. Snapshot collections map to
+  `session`, `turn`, `message`, and `approval` respectively; collections whose
+  kind is not selected are empty.
 - `includeDebugRaw`: additionally required for `debug.raw`
 - `includeExtensions`: allowlist of extension keys to keep
 
