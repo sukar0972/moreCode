@@ -9,14 +9,14 @@ import type {
   ServerProviderState,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
+import * as Data from "effect/Data";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import { normalizeModelSlug } from "@t3tools/shared/model";
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import { createProviderVersionAdvisory } from "./providerMaintenance.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
+import type { ProviderAdapterCapabilities } from "./Services/ProviderAdapter.ts";
 
 export const DEFAULT_TIMEOUT_MS = 4_000;
 // Auth status checks involve disk/network lookups and can be slow on first run (especially Windows)
@@ -28,21 +28,11 @@ export interface CommandResult {
   readonly code: number;
 }
 
-export class ProviderCommandNotFoundError extends Schema.TaggedErrorClass<ProviderCommandNotFoundError>()(
-  "ProviderCommandNotFoundError",
-  {
-    binaryPath: Schema.String,
-    exitCode: Schema.Number,
-    stdoutLength: Schema.Number,
-    stderrLength: Schema.Number,
-  },
-) {
-  override get message(): string {
-    return `Provider command ${this.binaryPath} was not found (exit code ${this.exitCode}).`;
-  }
-}
-
-const isProviderCommandNotFoundError = Schema.is(ProviderCommandNotFoundError);
+export class ProviderCommandExecutionError extends Data.TaggedError(
+  "ProviderCommandExecutionError",
+)<{
+  readonly message: string;
+}> {}
 
 export interface ProviderProbeResult {
   readonly installed: boolean;
@@ -56,10 +46,19 @@ export interface ServerProviderPresentation {
   readonly displayName: string;
   readonly badgeLabel?: string;
   readonly showInteractionModeToggle?: boolean;
-  readonly requiresNewThreadForModelChange?: boolean;
 }
 
 export type ServerProviderDraft = Omit<ServerProvider, "instanceId" | "driver">;
+
+export function applyProviderAdapterCapabilities(
+  snapshot: ServerProviderDraft,
+  capabilities: ProviderAdapterCapabilities,
+): ServerProviderDraft {
+  const { requiresNewThreadForModelChange: _requiresNewThreadForModelChange, ...base } = snapshot;
+  return capabilities.sessionModelSwitch === "new-thread"
+    ? { ...base, requiresNewThreadForModelChange: true }
+    : base;
+}
 
 export function nonEmptyTrimmed(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -67,9 +66,9 @@ export function nonEmptyTrimmed(value: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function isCommandMissingCause(error: unknown): boolean {
-  if (isProviderCommandNotFoundError(error)) return true;
-  return error instanceof PlatformError.PlatformError && error.reason._tag === "NotFound";
+export function isCommandMissingCause(error: { readonly message: string }): boolean {
+  const lower = error.message.toLowerCase();
+  return lower.includes("enoent") || lower.includes("notfound");
 }
 
 export const spawnAndCollect = (binaryPath: string, command: ChildProcess.Command) =>
@@ -87,12 +86,7 @@ export const spawnAndCollect = (binaryPath: string, command: ChildProcess.Comman
 
     const result: CommandResult = { stdout, stderr, code: exitCode };
     if (yield* isWindowsCommandNotFound(exitCode, stderr)) {
-      return yield* new ProviderCommandNotFoundError({
-        binaryPath,
-        exitCode,
-        stdoutLength: stdout.length,
-        stderrLength: stderr.length,
-      });
+      return yield* new ProviderCommandExecutionError({ message: `spawn ${binaryPath} ENOENT` });
     }
     return result;
   }).pipe(Effect.scoped);
@@ -230,9 +224,6 @@ export function buildServerProvider(input: {
     ...(input.presentation.badgeLabel ? { badgeLabel: input.presentation.badgeLabel } : {}),
     ...(typeof input.presentation.showInteractionModeToggle === "boolean"
       ? { showInteractionModeToggle: input.presentation.showInteractionModeToggle }
-      : {}),
-    ...(typeof input.presentation.requiresNewThreadForModelChange === "boolean"
-      ? { requiresNewThreadForModelChange: input.presentation.requiresNewThreadForModelChange }
       : {}),
     enabled: input.enabled,
     installed: input.probe.installed,

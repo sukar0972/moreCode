@@ -117,6 +117,12 @@ export function readProviderConfigString(config: unknown, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
+export function readProviderConfigStringArray(config: unknown, key: string): ReadonlyArray<string> {
+  if (config === null || typeof config !== "object") return [];
+  const value = (config as Record<string, unknown>)[key];
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
 export function readProviderConfigBoolean(
   config: unknown,
   key: string,
@@ -130,7 +136,7 @@ export function readProviderConfigBoolean(
 export function nextProviderConfigWithFieldValue(
   config: unknown,
   field: ProviderSettingsFieldModel,
-  value: string | boolean,
+  value: string | boolean | ReadonlyArray<string>,
 ): Record<string, unknown> | undefined {
   const base: Record<string, unknown> =
     config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
@@ -141,6 +147,16 @@ export function nextProviderConfigWithFieldValue(
       delete base[field.key];
     } else {
       base[field.key] = value;
+    }
+    return Object.keys(base).length > 0 ? base : undefined;
+  }
+
+  if (typeof value !== "string") {
+    const normalized = value.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+    if (field.clearWhenEmpty === "omit" && normalized.length === 0) {
+      delete base[field.key];
+    } else {
+      base[field.key] = normalized;
     }
     return Object.keys(base).length > 0 ? base : undefined;
   }
@@ -228,6 +244,33 @@ function ProviderSettingsFieldRow({
             value={readProviderConfigString(value, field.key)}
             onChange={(event) =>
               onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
+            }
+            placeholder={field.placeholder}
+            spellCheck={false}
+          />
+          {description}
+        </label>
+      </FieldFrame>
+    );
+  }
+
+  if (field.control === "string-array") {
+    return (
+      <FieldFrame variant={variant}>
+        <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
+          {label}
+          <Textarea
+            id={inputId}
+            className={cn(variant === "card" && "mt-1.5")}
+            value={readProviderConfigStringArray(value, field.key).join("\n")}
+            onChange={(event) =>
+              onChange(
+                nextProviderConfigWithFieldValue(
+                  value,
+                  field,
+                  event.target.value.split("\n"),
+                ),
+              )
             }
             placeholder={field.placeholder}
             spellCheck={false}

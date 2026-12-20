@@ -1,109 +1,71 @@
-import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as EffectAcpErrors from "effect-acp/errors";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
-  applyGrokAcpModelSelection,
-  buildGrokAcpSpawnInput,
-  resolveGrokAcpBaseModelId,
+  buildGrokCliProcessEnv,
+  extractGrokAcpAvailableModels,
+  mapGrokAcpModelIdToSlug,
+  mapGrokSlugToAcpModelId,
+  parseGrokBuildResume,
+  parseGrokAcpAvailableModels,
 } from "./GrokAcpSupport.ts";
 
-describe("resolveGrokAcpBaseModelId", () => {
-  it("normalizes empty and custom Grok model ids", () => {
-    expect(resolveGrokAcpBaseModelId(undefined)).toBe("grok-build");
-    expect(resolveGrokAcpBaseModelId("   ")).toBe("grok-build");
-    expect(resolveGrokAcpBaseModelId("  grok-test-custom-model  ")).toBe("grok-test-custom-model");
-  });
-});
-
-describe("buildGrokAcpSpawnInput", () => {
-  it("passes the T3 Code referrer through Grok OAuth env", () => {
-    const spawn = buildGrokAcpSpawnInput({ binaryPath: "/usr/local/bin/grok" }, "/tmp/project", {
-      XAI_API_KEY: "secret",
-      GROK_OAUTH2_REFERRER: "other-client",
+describe("GrokAcpSupport", () => {
+  it("parses resume cursors with the expected schema version", () => {
+    expect(parseGrokBuildResume(undefined)).toBeUndefined();
+    expect(parseGrokBuildResume({ schemaVersion: 2, sessionId: "abc" })).toBeUndefined();
+    expect(parseGrokBuildResume({ schemaVersion: 1, sessionId: "  session-1  " })).toEqual({
+      sessionId: "session-1",
     });
+  });
 
-    expect(spawn).toEqual({
-      command: "/usr/local/bin/grok",
-      args: ["agent", "stdio"],
-      cwd: "/tmp/project",
-      env: {
-        XAI_API_KEY: "secret",
-        GROK_OAUTH2_REFERRER: "t3code",
+  it("maps Grok model ids and UI slugs in both directions", () => {
+    expect(mapGrokAcpModelIdToSlug("grok-composer-2.5-fast")).toBe("composer-2.5");
+    expect(mapGrokSlugToAcpModelId("composer-2.5")).toBe("grok-composer-2.5-fast");
+    expect(mapGrokSlugToAcpModelId(undefined)).toBe("grok-build");
+  });
+
+  it("extracts available models from initialize and session payloads", () => {
+    const models = extractGrokAcpAvailableModels({
+      initializeResult: {
+        protocolVersion: 1,
+        _meta: {
+          modelState: {
+            availableModels: [{ modelId: "grok-build", name: "Grok Build" }],
+          },
+        },
+      },
+      sessionSetupResult: {
+        sessionId: "session-1",
+        models: {
+          currentModelId: "grok-composer-2.5-fast",
+          availableModels: [{ modelId: "grok-composer-2.5-fast", name: "Composer 2.5 Fast" }],
+        },
       },
     });
+
+    expect(models).toEqual([
+      { modelId: "grok-build", name: "Grok Build" },
+      { modelId: "grok-composer-2.5-fast", name: "Composer 2.5 Fast" },
+    ]);
   });
-});
 
-describe("applyGrokAcpModelSelection", () => {
-  const makeRecordingRuntime = (failure?: EffectAcpErrors.AcpError) => {
-    const modelCalls: Array<string> = [];
-    const runtime = {
-      setSessionModel: (modelId: string) =>
-        Effect.gen(function* () {
-          modelCalls.push(modelId);
-          if (failure) return yield* failure;
-          return {};
-        }),
-    };
-    return { runtime, modelCalls };
-  };
+  it("merges instance environment and envJson overrides for CLI calls", () => {
+    const env = buildGrokCliProcessEnv(
+      { INSTANCE_VAR: "instance", SHARED: "instance-wins" },
+      { ENV_JSON_VAR: "override", SHARED: "env-json-wins" },
+    );
 
-  it.effect("calls session/set_model when the requested model differs from current", () =>
-    Effect.gen(function* () {
-      const { runtime, modelCalls } = makeRecordingRuntime();
-      const result = yield* applyGrokAcpModelSelection({
-        runtime,
-        currentModelId: "grok-build",
-        requestedModelId: "grok-mock-alt",
-        mapError: (cause) => cause.message,
-      });
-      expect(modelCalls).toEqual(["grok-mock-alt"]);
-      expect(result).toBe("grok-mock-alt");
-    }),
-  );
+    expect(env.INSTANCE_VAR).toBe("instance");
+    expect(env.ENV_JSON_VAR).toBe("override");
+    expect(env.SHARED).toBe("env-json-wins");
+  });
 
-  it.effect("skips set_model when requested matches current", () =>
-    Effect.gen(function* () {
-      const { runtime, modelCalls } = makeRecordingRuntime();
-      const result = yield* applyGrokAcpModelSelection({
-        runtime,
-        currentModelId: "grok-build",
-        requestedModelId: "grok-build",
-        mapError: (cause) => cause.message,
-      });
-      expect(modelCalls).toEqual([]);
-      expect(result).toBe("grok-build");
-    }),
-  );
-
-  it.effect("skips set_model when no model is requested", () =>
-    Effect.gen(function* () {
-      const { runtime, modelCalls } = makeRecordingRuntime();
-      const result = yield* applyGrokAcpModelSelection({
-        runtime,
-        currentModelId: "grok-build",
-        requestedModelId: undefined,
-        mapError: (cause) => cause.message,
-      });
-      expect(modelCalls).toEqual([]);
-      expect(result).toBe("grok-build");
-    }),
-  );
-
-  it.effect("propagates session/set_model failures via mapError", () =>
-    Effect.gen(function* () {
-      const failure = EffectAcpErrors.AcpRequestError.invalidParams("session id not known");
-      const { runtime } = makeRecordingRuntime(failure);
-      const error = yield* Effect.flip(
-        applyGrokAcpModelSelection({
-          runtime,
-          currentModelId: "grok-build",
-          requestedModelId: "grok-mock-alt",
-          mapError: (cause) => cause.message,
-        }),
-      );
-      expect(error).toBe(failure.message);
-    }),
-  );
+  it("parses available model arrays defensively", () => {
+    expect(parseGrokAcpAvailableModels(null)).toEqual([]);
+    expect(
+      parseGrokAcpAvailableModels([
+        { modelId: "grok-build", name: "Grok Build", description: "xAI" },
+      ]),
+    ).toEqual([{ modelId: "grok-build", name: "Grok Build", description: "xAI" }]);
+  });
 });

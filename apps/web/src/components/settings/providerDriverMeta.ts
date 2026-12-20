@@ -2,6 +2,7 @@ import {
   ClaudeSettings,
   CodexSettings,
   CursorSettings,
+  GrokBuildSettings,
   GrokSettings,
   OpenCodeSettings,
   ProviderDriverKind,
@@ -60,6 +61,13 @@ export const PROVIDER_CLIENT_DEFINITIONS: readonly ProviderClientDefinition[] = 
     icon: GrokIcon,
     badgeLabel: "Early Access",
     settingsSchema: GrokSettings,
+  },
+  {
+    value: ProviderDriverKind.make("grok-build"),
+    label: "Grok Build",
+    icon: GrokIcon,
+    badgeLabel: "Early Access",
+    settingsSchema: GrokBuildSettings,
   },
   {
     value: ProviderDriverKind.make("opencode"),
