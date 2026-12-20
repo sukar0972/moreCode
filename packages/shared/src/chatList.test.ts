@@ -20,6 +20,12 @@ describe("resolveChatListAnchorPosition", () => {
     });
   });
 
+  it("returns undefined when the anchor item is not found", () => {
+    expect(
+      resolveChatListAnchorPosition([{ id: "other" }], "missing", (item) => item.id),
+    ).toBeUndefined();
+  });
+
   it("uses a custom anchor offset", () => {
     expect(
       resolveChatListAnchorPosition([{ id: "sent" }], "sent", (item) => item.id, {

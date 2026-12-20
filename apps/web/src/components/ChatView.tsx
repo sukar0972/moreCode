@@ -2589,6 +2589,22 @@ export default function ChatView(props: ChatViewProps) {
   const scrollToEnd = useCallback((animated = false) => {
     legendListRef.current?.scrollToEnd?.({ animated });
   }, []);
+  const clearTimelineAnchorForActiveThread = useCallback(() => {
+    setTimelineAnchor((existing) =>
+      existing.threadKey === activeThreadKey
+        ? { threadKey: activeThreadKey, messageId: null }
+        : existing,
+    );
+  }, [activeThreadKey]);
+  const scrollToEndOutsideAnchor = useCallback(
+    (animated = false) => {
+      if (timelineAnchorMessageId) {
+        return;
+      }
+      scrollToEnd(animated);
+    },
+    [scrollToEnd, timelineAnchorMessageId],
+  );
 
   // Debounce *showing* the scroll-to-bottom pill so it doesn't flash during
   // thread switches.  LegendList fires scroll events with isAtEnd=false while
@@ -2596,16 +2612,19 @@ export default function ChatView(props: ChatViewProps) {
   const showScrollDebouncer = useRef(
     new Debouncer(() => setShowScrollToBottom(true), { wait: 150 }),
   );
-  const onIsAtEndChange = useCallback((isAtEnd: boolean) => {
-    if (isAtEndRef.current === isAtEnd) return;
-    isAtEndRef.current = isAtEnd;
-    if (isAtEnd) {
-      showScrollDebouncer.current.cancel();
-      setShowScrollToBottom(false);
-    } else {
-      showScrollDebouncer.current.maybeExecute();
-    }
-  }, []);
+  const onIsAtEndChange = useCallback(
+    (isAtEnd: boolean) => {
+      if (isAtEndRef.current === isAtEnd) return;
+      isAtEndRef.current = isAtEnd;
+      if (isAtEnd || timelineAnchorMessageId) {
+        showScrollDebouncer.current.cancel();
+        setShowScrollToBottom(false);
+      } else {
+        showScrollDebouncer.current.maybeExecute();
+      }
+    },
+    [timelineAnchorMessageId],
+  );
 
   useEffect(() => {
     setPullRequestDialogState(null);
@@ -3121,10 +3140,8 @@ export default function ChatView(props: ChatViewProps) {
         sizeBytes: file.sizeBytes,
       })),
     ];
-    // Sending always returns to the live edge. Once the optimistic row is
-    // rendered, MessagesTimeline positions that sent message near the top and
-    // leaves room for the response to stream underneath it.
-    isAtEndRef.current = true;
+    // Position the sent row once the optimistic message has rendered.
+    isAtEndRef.current = false;
     showScrollDebouncer.current.cancel();
     setShowScrollToBottom(false);
     setTimelineAnchor({
@@ -3263,6 +3280,8 @@ export default function ChatView(props: ChatViewProps) {
       });
       turnStartSucceeded = true;
     })().catch(async (err: unknown) => {
+      clearTimelineAnchorForActiveThread();
+      isAtEndRef.current = true;
       if (
         !turnStartSucceeded &&
         promptRef.current.length === 0 &&
@@ -3579,7 +3598,7 @@ export default function ChatView(props: ChatViewProps) {
       setThreadError(threadIdForSend, null);
 
       // Position the sent row once the optimistic message has rendered.
-      isAtEndRef.current = true;
+      isAtEndRef.current = false;
       showScrollDebouncer.current.cancel();
       setShowScrollToBottom(false);
       setTimelineAnchor({
@@ -3647,6 +3666,8 @@ export default function ChatView(props: ChatViewProps) {
         }
         sendInFlightRef.current = false;
       } catch (err) {
+        clearTimelineAnchorForActiveThread();
+        isAtEndRef.current = true;
         setOptimisticUserMessages((existing) =>
           existing.filter((message) => message.id !== messageIdForSend),
         );
@@ -4061,11 +4082,15 @@ export default function ChatView(props: ChatViewProps) {
             />
 
             {/* scroll to bottom pill — shown when user has scrolled away from the bottom */}
-            {showScrollToBottom && (
+            {showScrollToBottom && !timelineAnchorMessageId && (
               <div className="pointer-events-none absolute bottom-1 left-1/2 z-30 flex -translate-x-1/2 justify-center py-1.5">
                 <button
                   type="button"
-                  onClick={() => scrollToEnd(true)}
+                  onClick={() => {
+                    clearTimelineAnchorForActiveThread();
+                    isAtEndRef.current = true;
+                    scrollToEnd(true);
+                  }}
                   className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border/60 bg-card px-3 py-1 text-muted-foreground text-xs shadow-sm transition-colors hover:border-border hover:text-foreground hover:cursor-pointer"
                 >
                   <ChevronDownIcon className="size-3.5" />
@@ -4142,7 +4167,7 @@ export default function ChatView(props: ChatViewProps) {
                   composerFilesRef={composerFilesRef}
                   composerTerminalContextsRef={composerTerminalContextsRef}
                   shouldAutoScrollRef={isAtEndRef}
-                  scheduleStickToBottom={scrollToEnd}
+                  scheduleStickToBottom={scrollToEndOutsideAnchor}
                   onSend={onSend}
                   onInterrupt={onInterrupt}
                   onImplementPlanInNewThread={onImplementPlanInNewThread}
