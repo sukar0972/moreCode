@@ -198,9 +198,23 @@ function assistantSegmentBaseKeyFromEvent(event: ProviderRuntimeEvent): string {
   return String(event.itemId ?? event.turnId ?? event.eventId);
 }
 
-function assistantSegmentMessageId(baseKey: string, segmentIndex: number): MessageId {
+function isReusableProviderAssistantSegmentKey(baseKey: string): boolean {
+  return /^assistant:.+:segment:\d+$/.test(baseKey);
+}
+
+function assistantSegmentMessageId(
+  baseKey: string,
+  segmentIndex: number,
+  scope?: { readonly threadId: ThreadId; readonly turnId: TurnId },
+): MessageId {
+  const scopedBaseKey =
+    scope && isReusableProviderAssistantSegmentKey(baseKey)
+      ? `${scope.threadId}:turn:${scope.turnId}:${baseKey}`
+      : baseKey;
   return MessageId.make(
-    segmentIndex === 0 ? `assistant:${baseKey}` : `assistant:${baseKey}:segment:${segmentIndex}`,
+    segmentIndex === 0
+      ? `assistant:${scopedBaseKey}`
+      : `assistant:${scopedBaseKey}:segment:${segmentIndex}`,
   );
 }
 function buildContextWindowActivityPayload(
@@ -757,11 +771,17 @@ const make = Effect.gen(function* () {
             onNone: () => ({
               baseKey: input.baseKey,
               nextSegmentIndex: 1,
-              activeMessageId: assistantSegmentMessageId(input.baseKey, 0),
+              activeMessageId: assistantSegmentMessageId(input.baseKey, 0, {
+                threadId: input.threadId,
+                turnId: input.turnId,
+              }),
             }),
             onSome: (state) => {
               const segmentIndex = state.baseKey === input.baseKey ? state.nextSegmentIndex : 0;
-              const messageId = assistantSegmentMessageId(input.baseKey, segmentIndex);
+              const messageId = assistantSegmentMessageId(input.baseKey, segmentIndex, {
+                threadId: input.threadId,
+                turnId: input.turnId,
+              });
               return {
                 baseKey: input.baseKey,
                 nextSegmentIndex: state.baseKey === input.baseKey ? state.nextSegmentIndex + 1 : 1,
@@ -1222,6 +1242,15 @@ const make = Effect.gen(function* () {
       const now = event.createdAt;
       const eventTurnId = toTurnId(event.turnId);
       const activeTurnId = thread.session?.activeTurnId ?? null;
+      const resolveAssistantProjectionTurnId = (event: ProviderRuntimeEvent) => {
+        const turnId = toTurnId(event.turnId);
+        if (turnId) {
+          return turnId;
+        }
+        return isReusableProviderAssistantSegmentKey(assistantSegmentBaseKeyFromEvent(event))
+          ? (activeTurnId ?? undefined)
+          : undefined;
+      };
 
       const conflictsWithActiveTurn =
         activeTurnId !== null && eventTurnId !== undefined && !sameId(activeTurnId, eventTurnId);
@@ -1351,7 +1380,7 @@ const make = Effect.gen(function* () {
         event.type === "turn.proposed.delta" ? event.payload.delta : undefined;
 
       if (assistantDelta && assistantDelta.length > 0) {
-        const turnId = toTurnId(event.turnId);
+        const turnId = resolveAssistantProjectionTurnId(event);
         const assistantMessageId = yield* getOrCreateAssistantMessageId({
           threadId: thread.id,
           event,
@@ -1443,12 +1472,17 @@ const make = Effect.gen(function* () {
 
       const assistantCompletion =
         event.type === "item.completed" && event.payload.itemType === "assistant_message"
-          ? {
-              messageId: MessageId.make(
-                `assistant:${event.itemId ?? event.turnId ?? event.eventId}`,
-              ),
-              fallbackText: event.payload.detail,
-            }
+          ? (() => {
+              const turnId = resolveAssistantProjectionTurnId(event);
+              return {
+                messageId: assistantSegmentMessageId(
+                  assistantSegmentBaseKeyFromEvent(event),
+                  0,
+                  turnId ? { threadId: thread.id, turnId } : undefined,
+                ),
+                fallbackText: event.payload.detail,
+              };
+            })()
           : undefined;
       const proposedPlanCompletion =
         event.type === "turn.proposed.completed"
@@ -1462,7 +1496,7 @@ const make = Effect.gen(function* () {
       if (assistantCompletion) {
         const detailedThread = yield* getLoadedThreadDetail();
         const messages = detailedThread?.messages ?? [];
-        const turnId = toTurnId(event.turnId);
+        const turnId = resolveAssistantProjectionTurnId(event);
         const activeAssistantMessageId = turnId
           ? yield* getActiveAssistantMessageIdForTurn(thread.id, turnId)
           : Option.none<MessageId>();
@@ -1619,8 +1653,10 @@ const make = Effect.gen(function* () {
           if (hasCheckpointForTurn(checkpointContext.checkpoints, turnId)) {
             // Already tracked; no-op.
           } else {
-            const assistantMessageId = MessageId.make(
-              `assistant:${event.itemId ?? event.turnId ?? event.eventId}`,
+            const assistantMessageId = assistantSegmentMessageId(
+              assistantSegmentBaseKeyFromEvent(event),
+              0,
+              { threadId: thread.id, turnId },
             );
             yield* orchestrationEngine.dispatch({
               type: "thread.turn.diff.complete",

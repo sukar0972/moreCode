@@ -719,6 +719,245 @@ describe("ProviderRuntimeIngestion", () => {
     expect(message?.streaming).toBe(false);
   });
 
+  it("turn-scopes reusable ACP assistant segment ids so long sessions do not collide", async () => {
+    const harness = await createHarness();
+    const reusedItemId = asItemId("assistant:grok-session-1:segment:13");
+    const firstMessageId =
+      "assistant:thread-1:turn:turn-collision-1:assistant:grok-session-1:segment:13";
+    const secondMessageId =
+      "assistant:thread-1:turn:turn-collision-2:assistant:grok-session-1:segment:13";
+
+    harness.emit({
+      type: "turn.started",
+      eventId: asEventId("evt-turn-started-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T05:37:00.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-1"),
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) =>
+        thread.session?.status === "running" && thread.session?.activeTurnId === "turn-collision-1",
+    );
+
+    harness.emit({
+      type: "content.delta",
+      eventId: asEventId("evt-message-delta-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T05:37:01.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-1"),
+      itemId: reusedItemId,
+      payload: {
+        streamKind: "assistant_text",
+        delta: "first projected reply",
+      },
+    });
+    harness.emit({
+      type: "item.completed",
+      eventId: asEventId("evt-message-completed-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T05:37:02.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-1"),
+      itemId: reusedItemId,
+      payload: {
+        itemType: "assistant_message",
+        status: "completed",
+      },
+    });
+    harness.emit({
+      type: "turn.completed",
+      eventId: asEventId("evt-turn-completed-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T05:37:03.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-1"),
+      payload: {
+        state: "completed",
+      },
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) => thread.session?.status === "ready" && thread.session?.activeTurnId === null,
+    );
+
+    harness.emit({
+      type: "turn.started",
+      eventId: asEventId("evt-turn-started-collision-2"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-30T23:29:00.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-2"),
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) =>
+        thread.session?.status === "running" && thread.session?.activeTurnId === "turn-collision-2",
+    );
+
+    harness.emit({
+      type: "content.delta",
+      eventId: asEventId("evt-message-delta-collision-2"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-30T23:29:01.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-2"),
+      itemId: reusedItemId,
+      payload: {
+        streamKind: "assistant_text",
+        delta: "second projected reply",
+      },
+    });
+    harness.emit({
+      type: "item.completed",
+      eventId: asEventId("evt-message-completed-collision-2"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-30T23:29:02.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-collision-2"),
+      itemId: reusedItemId,
+      payload: {
+        itemType: "assistant_message",
+        status: "completed",
+      },
+    });
+
+    const thread = await waitForThread(harness.readModel, (entry) =>
+      [firstMessageId, secondMessageId].every((messageId) =>
+        entry.messages.some(
+          (message: ProviderRuntimeTestMessage) => message.id === messageId && !message.streaming,
+        ),
+      ),
+    );
+
+    const firstMessage = thread.messages.find(
+      (entry: ProviderRuntimeTestMessage) => entry.id === firstMessageId,
+    );
+    const secondMessage = thread.messages.find(
+      (entry: ProviderRuntimeTestMessage) => entry.id === secondMessageId,
+    );
+    expect(firstMessage?.turnId).toBe("turn-collision-1");
+    expect(firstMessage?.text).toBe("first projected reply");
+    expect(secondMessage?.turnId).toBe("turn-collision-2");
+    expect(secondMessage?.text).toBe("second projected reply");
+    expect(thread.messages.indexOf(firstMessage!)).toBeLessThan(
+      thread.messages.indexOf(secondMessage!),
+    );
+    expect(
+      thread.messages.filter((message: ProviderRuntimeTestMessage) =>
+        message.id.includes("assistant:grok-session-1:segment:13"),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("turn-scopes reusable ACP assistant segment completions when runtime omits turn id", async () => {
+    const harness = await createHarness();
+    const reusedItemId = asItemId("assistant:grok-session-1:segment:14");
+    const firstMessageId =
+      "assistant:thread-1:turn:turn-completion-collision-1:assistant:grok-session-1:segment:14";
+    const secondMessageId =
+      "assistant:thread-1:turn:turn-completion-collision-2:assistant:grok-session-1:segment:14";
+
+    harness.emit({
+      type: "turn.started",
+      eventId: asEventId("evt-turn-started-completion-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T06:09:00.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-completion-collision-1"),
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) =>
+        thread.session?.status === "running" &&
+        thread.session?.activeTurnId === "turn-completion-collision-1",
+    );
+
+    harness.emit({
+      type: "item.completed",
+      eventId: asEventId("evt-message-completed-completion-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T06:09:01.000Z",
+      threadId: asThreadId("thread-1"),
+      itemId: reusedItemId,
+      payload: {
+        itemType: "assistant_message",
+        status: "completed",
+        detail: "first completion-only reply",
+      },
+    });
+    harness.emit({
+      type: "turn.completed",
+      eventId: asEventId("evt-turn-completed-completion-collision-1"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-25T06:09:02.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-completion-collision-1"),
+      payload: {
+        state: "completed",
+      },
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) => thread.session?.status === "ready" && thread.session?.activeTurnId === null,
+    );
+
+    harness.emit({
+      type: "turn.started",
+      eventId: asEventId("evt-turn-started-completion-collision-2"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-30T23:29:00.000Z",
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-completion-collision-2"),
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) =>
+        thread.session?.status === "running" &&
+        thread.session?.activeTurnId === "turn-completion-collision-2",
+    );
+
+    harness.emit({
+      type: "item.completed",
+      eventId: asEventId("evt-message-completed-completion-collision-2"),
+      provider: ProviderDriverKind.make("codex"),
+      createdAt: "2026-06-30T23:29:01.000Z",
+      threadId: asThreadId("thread-1"),
+      itemId: reusedItemId,
+      payload: {
+        itemType: "assistant_message",
+        status: "completed",
+        detail: "second completion-only reply",
+      },
+    });
+
+    const thread = await waitForThread(harness.readModel, (entry) =>
+      [firstMessageId, secondMessageId].every((messageId) =>
+        entry.messages.some(
+          (message: ProviderRuntimeTestMessage) => message.id === messageId && !message.streaming,
+        ),
+      ),
+    );
+
+    const firstMessage = thread.messages.find(
+      (entry: ProviderRuntimeTestMessage) => entry.id === firstMessageId,
+    );
+    const secondMessage = thread.messages.find(
+      (entry: ProviderRuntimeTestMessage) => entry.id === secondMessageId,
+    );
+    expect(firstMessage?.turnId).toBe("turn-completion-collision-1");
+    expect(firstMessage?.text).toBe("first completion-only reply");
+    expect(secondMessage?.turnId).toBe("turn-completion-collision-2");
+    expect(secondMessage?.text).toBe("second completion-only reply");
+    expect(
+      thread.messages.filter((message: ProviderRuntimeTestMessage) =>
+        message.id.includes("assistant:grok-session-1:segment:14"),
+      ),
+    ).toHaveLength(2);
+  });
+
   it("uses assistant item completion detail when no assistant deltas were streamed", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
