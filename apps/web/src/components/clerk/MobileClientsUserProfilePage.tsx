@@ -108,8 +108,7 @@ export function MobileClientsUserProfilePage() {
   const devicesState = useManagedRelayDevices();
   const devices = devicesState.data ?? [];
   const isInitialLoad =
-    !devicesState.accountId || (devicesState.data === null && !devicesState.error);
-  const hasErrorWithoutData = devicesState.error !== null && devicesState.data === null;
+    devicesState.accountId !== null && devicesState.data === null && !devicesState.error;
 
   return (
     <div className="flex min-h-[30rem] w-full flex-col bg-background text-foreground">
@@ -151,7 +150,7 @@ export function MobileClientsUserProfilePage() {
 
         {isInitialLoad ? (
           <MobileClientsSkeleton />
-        ) : hasErrorWithoutData ? null : devices.length > 0 ? (
+        ) : devices.length > 0 ? (
           <ul className="space-y-3">
             {devices.map((device) => (
               <MobileClientRow key={device.deviceId} device={device} />

@@ -1355,6 +1355,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
           assert.strictEqual(status.status, "ready");
           assert.strictEqual(status.installed, true);
           assert.strictEqual(status.auth.status, "authenticated");
+          const sonnet5 = status.models.find((model) => model.slug === "claude-sonnet-5");
+          if (!sonnet5) {
+            assert.fail("Expected Claude Sonnet 5 to be present.");
+          }
+          const effortDescriptor = sonnet5.capabilities?.optionDescriptors?.find(
+            (descriptor) => descriptor.type === "select" && descriptor.id === "effort",
+          );
+          assert.deepStrictEqual(
+            effortDescriptor?.type === "select"
+              ? effortDescriptor.options.find((option) => option.id === "xhigh")
+              : undefined,
+            { id: "xhigh", label: "Extra High" },
+          );
         }).pipe(
           Effect.provide(
             mockSpawnerLayer((args) => {
